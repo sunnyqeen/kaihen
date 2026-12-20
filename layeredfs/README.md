@@ -162,9 +162,9 @@ There is no file count limit. An unread file costs only its range records
 and its name relative to the title's romfs folder in the view region that HEN
 reserved in FS's heap; the view stores the folder and the cache path once.
 HEN grows FS's heap by `FsHeapExpansion` (6 MiB, `fs_image.hpp`), of which
-the views get all but the first 0x2e000 bytes or so. A view that does not fit
-is not published, and the game starts without it. HEN's own 8 MiB heap holds
-the catalog, ranges and view bytes while it prepares a view.
+the views get `0x10f000` bytes less than the full expansion. A view that
+does not fit is not published, and the game starts without it. HEN's own
+8 MiB heap holds the catalog, ranges and view bytes while it prepares a view.
 
 ## ExeFS views
 
@@ -213,7 +213,7 @@ at the next mount.
 - Staged code, gateways and mappings stay in FS until the FS process exits,
   because an FS worker may still be running in them. Restoring the entry
   branches does not prove quiescence.
-- The built-in image must fit its eight code pages (32768 bytes,
+- The built-in image must fit its twelve code pages (49152 bytes,
   `BUILTIN_CODE_SIZE`); the build
   checks this.
 
