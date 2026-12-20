@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: ISC
+name: Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build kaiHEN
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the devkit image
+        run: docker build -t ounce-devkit https://github.com/ouncebrew/ounce-devkit.git
+
+      - name: Build kaiHEN.zip
+        run: |
+          docker build --build-arg RELEASE=1 --build-arg DEVKIT_IMAGE=ounce-devkit \
+              --build-arg VERSION=dev --output type=local,dest=out .
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kaiHEN-build
+          path: out/kaiHEN.zip
+          if-no-files-found: error
