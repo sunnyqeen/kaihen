@@ -334,6 +334,26 @@ const ounce::RetainedMemoryConfig& GameArm::memoryChannel() const {
     return memory_config_;
 }
 
+void GameArm::setLaunchTargets(const LaunchTargets& targets) {
+    launch_targets_ = targets;
+}
+
+const char* GameArm::armedRoot(u64 folder_id) const {
+    for (size_t index = 0; index < armed_count_; index++) {
+        if (armed_[index].folder_id == folder_id) return armed_[index].root;
+    }
+    return nullptr;
+}
+
+void GameArm::launchOverlayPrepared(u64 process_id) {
+    if (state_ == State::TargetArmed && process_id)
+        target_overlay_ready_process_ = process_id;
+}
+
+bool GameArm::targetArmed() const {
+    return state_ == State::TargetArmed;
+}
+
 /// Names the Switch 1 game whose code mounts serve nx-hbloader as rtld, or
 /// clears it with zero (codefs_bindings.hpp homebrew_program_id).
 Result GameArm::publishHomebrewProgram(u64 program_id) {
@@ -356,6 +376,44 @@ Result GameArm::publishHomebrewProgram(u64 program_id) {
     if (R_FAILED(rc)) return rc;
     if (R_FAILED(restore)) return restore;
     published_homebrew_program_ = program_id;
+    return 0;
+}
+
+Result GameArm::publishLaunchTargets(
+    const LayeredFs::CodeFsLaunchTarget* targets, size_t count) {
+    if (!layeredfs_binding_table_)
+        return count ? MAKERESULT(Module_Libnx, LibnxError_NotInitialized) : 0;
+    R_UNLESS(count <= LayeredFs::CodeFsLaunchTargetCapacity &&
+             (!count || targets), UnexpectedState);
+    const u64 address = layeredfs_binding_table_ +
+        offsetof(LayeredFs::CodeFsBindingTable, launch_targets);
+    LayeredFsHeapChannel channel(memory_config_.storage,
+                                 memory_config_.pointer_offset,
+                                 memory_config_.data_offset);
+    R_TRY(channel.begin());
+    u64 zero = 0;
+    Result rc = channel.write(address, &zero, sizeof(zero));
+    if (R_SUCCEEDED(rc) && count) {
+        rc = channel.write(address + offsetof(LayeredFs::CodeFsLaunchTargets,
+                                              entries),
+                           targets, count * sizeof(*targets));
+    }
+    const u64 published_count = count;
+    if (R_SUCCEEDED(rc))
+        rc = channel.write(address, &published_count, sizeof(published_count));
+    if (R_SUCCEEDED(rc)) {
+        LayeredFs::CodeFsLaunchTargets observed = {};
+        rc = channel.read(address, &observed, sizeof(observed));
+        if (R_SUCCEEDED(rc) &&
+            (observed.count != published_count ||
+             (count && std::memcmp(observed.entries, targets,
+                                   count * sizeof(*targets)))))
+            rc = UnexpectedState;
+    }
+    const Result restore = channel.restore();
+    if (R_FAILED(rc)) return rc;
+    if (R_FAILED(restore)) return restore;
+    published_launch_target_count_ = count;
     return 0;
 }
 
@@ -411,6 +469,9 @@ void GameArm::step() {
         break;
     case State::WaitForInput:
         rc = waitForInput();
+        break;
+    case State::TargetArmed:
+        rc = waitForTarget();
         break;
     case State::ParkGate:
         rc = parkGate();
@@ -470,6 +531,23 @@ Result GameArm::openPackage() {
     }
 
     trace_.write(GameTracePoint_CycleEntered);
+    LaunchTargets reloaded_targets = {};
+    LaunchTargetProblems target_problems = {};
+    bool targets_changed = false;
+    bool targets_exist = false;
+    const Result targets_result = loadLaunchTargets(
+        filesystem_root_, override_button_, &reloaded_targets,
+        &target_problems, &targets_changed, &targets_exist);
+    if (R_SUCCEEDED(targets_result)) {
+        launch_targets_ = reloaded_targets;
+        if (targets_changed)
+            writeLaunchTargetsLog(filesystem_root_, launch_targets_,
+                                  target_problems, has_override_button_,
+                                  targets_exist);
+    } else {
+        hen::logWrite("launch targets: reload failed (0x%x)",
+                      static_cast<unsigned>(targets_result));
+    }
     // A launch that never made its process must not leave the next launch
     // of that game running nx-hbloader.
     if (published_homebrew_program_) R_TRY(publishHomebrewProgram(0));
@@ -503,6 +581,11 @@ Result GameArm::openPackage() {
         status_.phase = HenGamePhase_RecoveringGate;
         return 0;
     }
+    if (published_launch_target_count_)
+        R_TRY(publishLaunchTargets(nullptr, 0));
+    armed_count_ = 0;
+    target_process_id_ = 0;
+    target_overlay_ready_process_ = 0;
     state_ = State::WaitForInput;
     status_.phase = HenGamePhase_WaitingForGame;
     return 0;
@@ -517,14 +600,39 @@ bool GameArm::applicationRunning() const {
 /// Parks Loader while the button is held and no application runs. The button
 /// must still be held when a game's first code mount arrives.
 Result GameArm::waitForInput() {
-    const InputChoice choice = sampleOverrideButton();
-    if (choice == InputChoice::Unknown) {
+    bool known = false;
+    const u64 held = sampleOverrideButton(&known);
+    if (!known) {
         reapplyInputSettings();
-    }
-    if (choice != InputChoice::Pressed || applicationRunning()) {
         return 0;
     }
+    if (applicationRunning()) return 0;
 
+    if (layeredfs_binding_table_) {
+        LayeredFs::CodeFsLaunchTarget next[
+            LayeredFs::CodeFsLaunchTargetCapacity] = {};
+        const size_t count = matchLaunchTargets(launch_targets_, held, next);
+        if (count) {
+            const bool changed = count != armed_count_ ||
+                std::memcmp(next, armed_, count * sizeof(next[0]));
+            if (changed) {
+                R_TRY(publishLaunchTargets(next, count));
+                std::memcpy(armed_, next, count * sizeof(next[0]));
+                armed_count_ = count;
+            }
+            target_process_id_ = 0;
+            target_overlay_ready_process_ = 0;
+            state_ = State::TargetArmed;
+            status_.phase = HenGamePhase_WaitingForGame;
+            return 0;
+        }
+    }
+    if (armed_count_ || published_launch_target_count_) {
+        R_TRY(publishLaunchTargets(nullptr, 0));
+        armed_count_ = 0;
+    }
+
+    if (!(held & override_button_)) return 0;
     if (!policy_ready_ && !layeredfs_binding_table_) {
         // The first R launch stays stock. PM identifies the running title,
         // then its live CodeFS supplies the signed policy for later launches.
@@ -542,6 +650,59 @@ Result GameArm::waitForInput() {
     }
     state_ = State::ParkGate;
     status_.phase = HenGamePhase_Parking;
+    return 0;
+}
+
+Result GameArm::waitForTarget() {
+    if (!target_process_id_) {
+        u64 process_id = 0;
+        Result result = pmdmntGetApplicationProcessId(&process_id);
+        if (result == ProcessNotFound) {
+            const u64 held = overrideButtonHeld();
+            LayeredFs::CodeFsLaunchTarget next[
+                LayeredFs::CodeFsLaunchTargetCapacity] = {};
+            const size_t count = matchLaunchTargets(launch_targets_, held, next);
+            if (!count) {
+                if (published_launch_target_count_)
+                    R_TRY(publishLaunchTargets(nullptr, 0));
+                armed_count_ = 0;
+                state_ = State::OpenPackage;
+                return 0;
+            }
+            const bool changed = count != armed_count_ ||
+                std::memcmp(next, armed_, count * sizeof(next[0]));
+            if (changed) {
+                R_TRY(publishLaunchTargets(next, count));
+                std::memcpy(armed_, next, count * sizeof(next[0]));
+                armed_count_ = count;
+            }
+        } else {
+            if (R_FAILED(result)) return result;
+            if (!process_id) return UnexpectedState;
+            target_process_id_ = process_id;
+            status_.process_id = process_id;
+            result = pmdmntGetProgramId(&active_title_, process_id);
+            if (result == ProcessNotFound) {
+                target_process_id_ = 0;
+                return 0;
+            }
+            if (R_FAILED(result)) return result;
+            if (!isApplicationProgram(active_title_)) return UnexpectedState;
+            if (published_launch_target_count_)
+                R_TRY(publishLaunchTargets(nullptr, 0));
+            status_.phase = HenGamePhase_WaitingForExit;
+        }
+    }
+
+    if (target_process_id_ &&
+        target_overlay_ready_process_ == target_process_id_) {
+        armed_count_ = 0;
+        target_process_id_ = 0;
+        target_overlay_ready_process_ = 0;
+        active_title_ = 0;
+        status_.phase = HenGamePhase_WaitingForExit;
+        state_ = State::WaitExit;
+    }
     return 0;
 }
 
@@ -636,19 +797,18 @@ void GameArm::reapplyInputSettings() {
 /// Whether the last sample of a connected controller has the button. Unlike
 /// sampleOverrideButton() it does not wait, so a controller that posts its
 /// samples late still counts as holding it, and Loader is not kept waiting.
-bool GameArm::overrideButtonHeld() const {
+u64 GameArm::overrideButtonHeld() const {
+    u64 held = 0;
     for (HidNpadIdType id : InputIds) {
         HidNpadSystemExtState state = {};
         if (hidGetNpadStatesSystemExt(id, &state, 1) == 1 &&
-            (state.attributes & HidNpadAttribute_IsConnected) &&
-            (state.buttons & override_button_)) {
-            return true;
-        }
+            (state.attributes & HidNpadAttribute_IsConnected))
+            held |= state.buttons;
     }
-    return false;
+    return held;
 }
 
-GameArm::InputChoice GameArm::sampleOverrideButton() {
+u64 GameArm::sampleOverrideButton(bool* known) {
     const auto& ids = InputIds;
     u64 previous[sizeof(ids) / sizeof(ids[0])] = {};
     bool baseline_valid[sizeof(ids) / sizeof(ids[0])] = {};
@@ -664,6 +824,7 @@ GameArm::InputChoice GameArm::sampleOverrideButton() {
     svcSleepThread(InputSampleIntervalNs);
     bool fresh = false;
     bool incomplete = false;
+    u64 held = 0;
     for (size_t index = 0; index < sizeof(ids) / sizeof(ids[0]); index++) {
         HidNpadSystemExtState state = {};
         if (!baseline_valid[index]) {
@@ -680,16 +841,11 @@ GameArm::InputChoice GameArm::sampleOverrideButton() {
             continue;
         }
         fresh = true;
-        if (state.buttons & override_button_) {
-            trace_.write(GameTracePoint_InputSample, 0, static_cast<u32>(index + 1));
-            return InputChoice::Pressed;
-        }
+        held |= state.buttons;
     }
-    const InputChoice choice = fresh && !incomplete ? InputChoice::Released
-                                                    : InputChoice::Unknown;
-    trace_.write(GameTracePoint_InputSample, 0,
-                 choice == InputChoice::Released ? 0 : 0xffffffffu);
-    return choice;
+    *known = fresh && !incomplete;
+    trace_.write(GameTracePoint_InputSample, 0, *known ? 0 : 0xffffffffu);
+    return held;
 }
 
 Result GameArm::receiveGameMount() {
@@ -700,7 +856,7 @@ Result GameArm::receiveGameMount() {
         if (R_FAILED(rc)) return restoreGate(rc);
         if (!ready) {
             const bool give_up = status_.mounts == 0
-                                     ? !overrideButtonHeld()
+                                     ? !(overrideButtonHeld() & override_button_)
                                      : armGetSystemTick() >= second_mount_deadline_;
             return give_up ? restoreGate(0, State::OpenPackage) : 0;
         }
@@ -751,7 +907,8 @@ Result GameArm::receiveGameMount() {
     if (R_FAILED(rc)) {
         return restoreGate(rc);
     }
-    if (kind != GameRequest::Other && status_.mounts == 0 && !overrideButtonHeld()) {
+    if (kind != GameRequest::Other && status_.mounts == 0 &&
+        !(overrideButtonHeld() & override_button_)) {
         // Let go before the game started: it starts as it would without R.
         return restoreGate(0, State::OpenPackage);
     }
@@ -834,7 +991,8 @@ Result GameArm::waitForProcess() {
     Result rc = active_title_ ? pmdmntGetProcessId(&pid, active_title_)
                               : pmdmntGetApplicationProcessId(&pid);
     if (rc == ProcessNotFound) {
-        if (capture_pending_ && !overrideButtonHeld()) state_ = State::OpenPackage;
+        if (capture_pending_ && !(overrideButtonHeld() & override_button_))
+            state_ = State::OpenPackage;
         return 0;
     }
     if (R_FAILED(rc) || !pid) {

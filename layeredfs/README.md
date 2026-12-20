@@ -21,6 +21,12 @@ To find a game's folder, launch the game once and read
 `sdmc:/kaihen/layeredfs/status.txt`. Its last line names the folder that
 the game's mods were read from.
 
+A hotkey-bound launch target can use a different LayeredFS root for a
+specific title. While its button combo is held before launch, that root
+replaces the title's `contents/<folder-id>/` folder for ExeFS and RomFS;
+without a held target combo, the folder above is used as usual. See
+`../hen/README.md` for configuring `sdmc:/kaihen/config/targets.ini`.
+
 ## What a mod can replace
 
 In a game's folder:

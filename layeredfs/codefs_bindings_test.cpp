@@ -17,6 +17,7 @@
 #include "codefs_bindings.hpp"
 
 #include <cassert>
+#include <cstring>
 
 using namespace LayeredFs;
 
@@ -68,6 +69,19 @@ static void testModuleSettings() {
 
 int main() {
     testModuleSettings();
+    CodeFsLaunchTargets targets = {};
+    targets.count = 1;
+    targets.entries[0].folder_id = 0x0400486024dec000ull;
+    std::strcpy(targets.entries[0].root, "/switch/custom");
+    assert(std::strcmp(findCodeFsLaunchTarget(
+                           &targets, 0x0400486024dec123ull),
+                       "/switch/custom") == 0);
+    assert(!findCodeFsLaunchTarget(&targets, 0x0400486024ded000ull));
+    targets.count = 0;
+    assert(!findCodeFsLaunchTarget(&targets, 0x0400486024dec000ull));
+    targets.count = 100;
+    assert(findCodeFsLaunchTarget(&targets, 0x0400486024dec000ull));
+
     table.excluded_donor_object = 0x100000;
     assert(isCodeFsPackageDonor(&table,
                                 reinterpret_cast<void*>(0x100008)));

@@ -24,7 +24,7 @@
 namespace LayeredFs {
 
 constexpr size_t CodeFsMaxFiles = 64;
-constexpr size_t CodeFsModPathCapacity = 80;
+constexpr size_t CodeFsModPathCapacity = 256;
 constexpr size_t CodeFsMaxPatches = 64;
 
 struct CodeFsPatchFile {
@@ -94,7 +94,8 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
                                      const CodeFsFileMethods& file_methods,
                                      const CodeFsDirectoryMethods& directory_methods,
                                      CodeFsMountWorkspace* workspace,
-                                     bool add_module = false);
+                                     bool add_module = false,
+                                     const char* root = nullptr);
 
 /// nx-hbloader on the SD card, as the release installs it.
 inline constexpr char HomebrewLoaderPath[] = "/kaihen/bin/game/main";

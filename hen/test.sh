@@ -15,5 +15,9 @@ $cxx $flags -I"$nx/include" -I../libkaihen/include tests/sm_request_test.cpp -o 
 build/tests/sm_request
 $cxx $flags -I"$nx/include" source/config.cpp tests/config_test.cpp -o build/tests/config
 build/tests/config
+$cxx $flags -I"$nx/include" source/config.cpp source/launch_targets.cpp \
+    ../layeredfs/storage_bindings.cpp tests/launch_targets_test.cpp \
+    -o build/tests/launch_targets
+build/tests/launch_targets
 $cxx $flags -I"$nx/include" tests/plugin_image_test.cpp -o build/tests/plugin_image
 build/tests/plugin_image

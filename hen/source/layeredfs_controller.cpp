@@ -220,6 +220,7 @@ void LayeredFsController::stepApplicationLaunch() {
     if (launch.process_id != last_prepared_process_) {
         last_prepared_process_ = launch.process_id;
         const Result result = prepareApplicationOverlay(launch.program_id);
+        game_.launchOverlayPrepared(launch.process_id);
         const HenApplicationLaunchStatus observed =
             application_hook_.status();
         const bool published = R_SUCCEEDED(result) &&
@@ -300,24 +301,31 @@ Result LayeredFsController::prepareApplicationOverlay(u64 program_id) {
     if (!resources.catalog)
         return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
 
+    const char* const root = game_.armedRoot(
+        LayeredFs::contentsFolderId(program_id));
     application_hook_.recordOverlay(OverlayStage_Scan, 0, 0);
     const LayeredFs::SdTreeScanResult scan =
-        installation_->scanLooseFiles(program_id, resources.catalog);
+        installation_->scanLooseFiles(program_id, root, resources.catalog);
     if (scan.status != LayeredFs::SdTreeScanStatus::Success)
         return scan.fs_result ? scan.fs_result :
             MAKERESULT(Module_Libnx, LibnxError_BadInput);
     const u32 file_count = static_cast<u32>(resources.catalog->count());
     application_hook_.recordOverlay(OverlayStage_Scan, 0, file_count);
     LayeredFs::RomfsImageLayout image = {};
-    const bool has_image = installation_->describeRomfsImage(program_id,
+    const bool has_image = installation_->describeRomfsImage(program_id, root,
                                                              &image);
     const bool image_replaces =
-        has_image && installation_->romfsImageReplaces(program_id);
+        has_image && installation_->romfsImageReplaces(program_id, root);
     last_folder_id_ = LayeredFs::contentsFolderId(program_id);
     last_loose_files_ = file_count;
     last_has_image_ = has_image;
     last_image_parts_ = static_cast<u32>(image.part_count);
     last_image_replaces_ = image_replaces;
+    last_root_[0] = '\0';
+    if (root) {
+        std::strncpy(last_root_, root, sizeof(last_root_) - 1);
+        last_root_[sizeof(last_root_) - 1] = '\0';
+    }
     writeStatusFile();
     // A title with only a romfs.bin has no loose files but still gets a view.
     if (!file_count && !has_image) return 0;
@@ -344,7 +352,7 @@ Result LayeredFsController::prepareApplicationOverlay(u64 program_id) {
         OverlayStage_BuildSnapshot, 0, file_count);
     LayeredFsSnapshot* snapshot = nullptr;
     result = buildLayeredFsSnapshot(
-        *installation_, program_id, *resources.catalog,
+        *installation_, program_id, root, *resources.catalog,
         has_image ? &image : nullptr, image_replaces, prepared,
         &resources.base, installation_->nextVersionAddress(), &snapshot);
     if (R_FAILED(result)) return result;
@@ -497,6 +505,11 @@ void LayeredFsController::writeStatusFile() const {
         if (!last_folder_id_) {
             length = std::snprintf(text, sizeof(text), "LayeredFS: on\n");
         } else {
+            if (last_root_[0]) {
+                length = std::snprintf(text, sizeof(text), "sdmc:%s/\n",
+                                       last_root_);
+                break;
+            }
             char image[80] = "";
             if (last_has_image_ && last_image_parts_) {
                 std::snprintf(image, sizeof(image), ", romfs.bin in %u part%s",

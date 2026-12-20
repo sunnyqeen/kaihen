@@ -25,6 +25,21 @@ constexpr size_t CodeFsDirectoryCapacity = 8;
 constexpr size_t CodeFsFileCapacity = 16;
 /// The most games whose own setting overrides [modules] attach.
 constexpr size_t CodeFsModuleOverrideCapacity = 64;
+constexpr size_t CodeFsLaunchTargetCapacity = 16;
+constexpr size_t CodeFsLaunchTargetRootCapacity =
+    CodeFsModPathCapacity - sizeof("/exefs.nsp") + 1;
+
+struct CodeFsLaunchTarget {
+    uint64_t folder_id;
+    char root[CodeFsLaunchTargetRootCapacity];
+};
+
+struct CodeFsLaunchTargets {
+    uint64_t count;
+    CodeFsLaunchTarget entries[CodeFsLaunchTargetCapacity];
+};
+static_assert(sizeof(CodeFsLaunchTarget) == 256);
+static_assert(sizeof(CodeFsLaunchTargets) == 4104);
 
 /// A game whose own section of kaiHEN's configuration sets attach.
 struct CodeFsModuleOverride {
@@ -118,6 +133,7 @@ struct CodeFsBindingTable {
     // process exists. That game's code mounts serve nx-hbloader as its rtld
     // (prepareCodeFsHomebrewMount).
     uint64_t homebrew_program_id;
+    CodeFsLaunchTargets launch_targets;
     // HEN writes these before it turns forwarding on, and does not change
     // them while the table is in use.
     CodeFsModuleSettings modules;
@@ -163,6 +179,8 @@ bool retireCodeFsBinding(CodeFsBindingTable* table, void* filesystem);
 /// Whether a game's view gets kaiHEN's attach module: the game's override,
 /// or else the default.
 bool codeFsAttachesModule(const CodeFsBindingTable* table, uint64_t program_id);
+const char* findCodeFsLaunchTarget(const CodeFsLaunchTargets* targets,
+                                   uint64_t program_id);
 
 /// Reject HEN's package donor even though its signed main.npdm carries a
 /// normal game ID. This is an additional guard, not proof of native origin.

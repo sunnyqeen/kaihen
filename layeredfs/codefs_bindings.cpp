@@ -15,6 +15,7 @@
  */
 
 #include "codefs_bindings.hpp"
+#include "storage_bindings.hpp"
 
 namespace LayeredFs {
 namespace {
@@ -185,6 +186,21 @@ bool codeFsAttachesModule(const CodeFsBindingTable* table, uint64_t program_id) 
             return settings.overrides[index].attach != 0;
     }
     return settings.attach != 0;
+}
+
+const char* findCodeFsLaunchTarget(const CodeFsLaunchTargets* targets,
+                                   uint64_t program_id) {
+    if (!targets) return nullptr;
+    const uint64_t count = __atomic_load_n(&targets->count, __ATOMIC_ACQUIRE);
+    const uint64_t bounded = count < CodeFsLaunchTargetCapacity
+        ? count : CodeFsLaunchTargetCapacity;
+    const uint64_t folder_id = contentsFolderId(program_id);
+    if (!folder_id) return nullptr;
+    for (uint64_t index = 0; index < bounded; index++) {
+        if (targets->entries[index].folder_id == folder_id)
+            return targets->entries[index].root;
+    }
+    return nullptr;
 }
 
 bool isCodeFsPackageDonor(const CodeFsBindingTable* table,
