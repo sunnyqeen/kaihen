@@ -168,6 +168,25 @@ extern "C" void layeredfsObserveCodeFsMount(
     const bool homebrew =
         __atomic_load_n(&layeredfsCodeFsBindings->homebrew_program_id,
                         __ATOMIC_ACQUIRE) == requested_program_id;
+    const char* target_root = nullptr;
+    if (!homebrew) {
+        target_root = findCodeFsLaunchTarget(
+            &layeredfsCodeFsBindings->launch_targets, requested_program_id);
+        if (target_root) {
+            size_t length = 0;
+            while (length < sizeof(slot->workspace.patch_scan_path) &&
+                   target_root[length]) {
+                slot->workspace.patch_scan_path[length] = target_root[length];
+                length++;
+            }
+            if (length == sizeof(slot->workspace.patch_scan_path)) {
+                target_root = nullptr;
+            } else {
+                slot->workspace.patch_scan_path[length] = '\0';
+                target_root = slot->workspace.patch_scan_path;
+            }
+        }
+    }
     const CodeFsMountResult prepared = homebrew
         ? prepareCodeFsHomebrewMount(filesystem, layeredfsSdFilesystem,
                                      requested_program_id, fileMethods(),
@@ -176,7 +195,8 @@ extern "C" void layeredfsObserveCodeFsMount(
                              requested_program_id, fileMethods(),
                              directoryMethods(), &slot->workspace,
                              codeFsAttachesModule(layeredfsCodeFsBindings,
-                                                  requested_program_id));
+                                                  requested_program_id),
+                             target_root);
     publishCodeFsBinding(slot,
         prepared.status == CodeFsMountStatus::Ready &&
         slot->workspace.program_id == requested_program_id);

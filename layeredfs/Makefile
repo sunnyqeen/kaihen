@@ -174,8 +174,10 @@ build/codefs-package-test: codefs_package.cpp codefs_package.hpp \
 	$(CXX) $(CXXFLAGS) codefs_package.cpp codefs_package_test.cpp -o $@
 
 build/codefs-bindings-test: codefs_bindings.cpp codefs_bindings.hpp \
-                            codefs_bindings_test.cpp | build
-	$(CXX) $(CXXFLAGS) codefs_bindings.cpp codefs_bindings_test.cpp -o $@
+                            codefs_bindings_test.cpp storage_bindings.cpp \
+                            storage_bindings.hpp | build
+	$(CXX) $(CXXFLAGS) codefs_bindings.cpp storage_bindings.cpp \
+	    codefs_bindings_test.cpp -o $@
 
 build/fs-sd-capture-test: fs_sd_capture.cpp fs_sd_capture.hpp \
                           fs_sd_capture_test.cpp | build

@@ -22,6 +22,7 @@
 #include "../../common/package.hpp"
 #include "../../common/loader_gate.hpp"
 #include "game_trace.hpp"
+#include "launch_targets.hpp"
 
 using GameMemory = ounce::RetainedMemory<ounce::MemoryWriter::RoProcess>;
 using GameGate = ounce::LoaderGate<ounce::MemoryWriter::RoProcess>;
@@ -48,7 +49,14 @@ class GameArm {
     Result start(Handle filesystem_root, Handle bootstrap_process);
     /// [hbloader] override_key of kaiHEN's configuration: the HidNpadButton
     /// that, held at a game's launch, opens hbmenu.
-    void setOverrideButton(u64 button) { override_button_ = button; }
+    void setOverrideButton(u64 button, bool explicit_key = false) {
+        override_button_ = button;
+        has_override_button_ = explicit_key;
+    }
+    void setLaunchTargets(const LaunchTargets& targets);
+    const char* armedRoot(u64 folder_id) const;
+    void launchOverlayPrepared(u64 process_id);
+    bool targetArmed() const;
     /// The FS-owned table is published only after the built-in resident and
     /// its CodeFS hooks are installed. Zero means LayeredFS is not active.
     Result setLayeredFsBindingTable(u64 address);
@@ -96,16 +104,11 @@ class GameArm {
         Switch1Game = 3,
     };
 
-    enum class InputChoice {
-        Unknown,
-        Released,
-        Pressed,
-    };
-
     enum class State {
         Inactive,
         OpenPackage,
         WaitForInput,
+        TargetArmed,
         ParkGate,
         WaitRequest,
         WaitProcess,
@@ -117,8 +120,9 @@ class GameArm {
 
     Result openPackage();
     Result waitForInput();
+    Result waitForTarget();
     bool applicationRunning() const;
-    bool overrideButtonHeld() const;
+    u64 overrideButtonHeld() const;
     Result parkGate();
     Result receiveGameMount();
     Result waitForProcess();
@@ -126,12 +130,14 @@ class GameArm {
     Result pollProcessExit();
     Result publishCodeFsDonor(u64 object);
     Result publishHomebrewProgram(u64 program_id);
+    Result publishLaunchTargets(
+        const LayeredFs::CodeFsLaunchTarget* targets, size_t count);
     Result restoreGate(Result result, State on_success = State::WaitProcess);
     void resumeAfterRestore(State target);
     Result inspectGameRequest(const u8 request[ounce::LoaderRequestSize], GameRequest& kind,
                               u64& title, u8& storage) const;
     Result initializeInput();
-    InputChoice sampleOverrideButton();
+    u64 sampleOverrideButton(bool* known);
     void reapplyInputSettings();
     void fault(Result result);
 
@@ -148,6 +154,12 @@ class GameArm {
     u64 layeredfs_binding_table_ = 0;
     u64 published_donor_object_ = 0;
     u64 published_homebrew_program_ = 0;
+    LaunchTargets launch_targets_ = {};
+    LayeredFs::CodeFsLaunchTarget armed_[LayeredFs::CodeFsLaunchTargetCapacity] = {};
+    size_t armed_count_ = 0;
+    size_t published_launch_target_count_ = 0;
+    u64 target_overlay_ready_process_ = 0;
+    u64 target_process_id_ = 0;
     ounce::DomainMountConfig current_mount_ = {};
     std::optional<GameMemory> memory_;
     std::optional<GamePackage> package_;
@@ -166,6 +178,7 @@ class GameArm {
     u64 second_mount_deadline_ = 0;
     bool input_ready_ = false;
     u64 override_button_ = HidNpadButton_R;
+    bool has_override_button_ = false;
     /// When the pad settings may be applied again (reapplyInputSettings).
     u64 input_reapply_tick_ = 0;
     bool input_reapplied_logged_ = false;

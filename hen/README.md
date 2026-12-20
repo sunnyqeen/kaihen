@@ -51,6 +51,31 @@ attach = 0
 `sdmc:/kaihen/hen-log.txt` every two seconds; a log over 1 MiB is started
 afresh at HEN's first write. It is off by default, and nothing is kept then.
 
+## Launch targets
+
+`sdmc:/kaihen/config/targets.ini` can bind a button combo and a game title to
+another LayeredFS root. When every button in `keys` is held as the title
+launches, the target root supplies that game's `exefs/`, `exefs.nsp`,
+`romfs/`, `romfs.bin` and `romfs.replace`; without a matching held combo,
+the title's normal `/kaihen/contents/<folder-id>/` folder is used.
+
+```ini
+[target.mymod]
+title_id = 0100XXXXXXXXXXXX
+keys = L+ZL
+root_path = /switch/custom_target
+```
+
+`title_id` is the game's 16-digit program ID; its final three hex digits do
+not affect the folder match. `keys` uses the names listed for
+`[hbloader] override_key`, joined by `+`. A target cannot use that override
+button by itself, so hbmenu keeps its shortcut; a combo that also includes
+the override button, such as `R+L`, is allowed and takes precedence when
+held. `root_path` must be an absolute path without `..` path segments or a
+device prefix, and is limited to 245 characters. HEN writes the loaded and
+dropped targets to `sdmc:/kaihen/config/targets.log`. Changes are read after
+the running application exits, without restarting HEN.
+
 ## Control interface
 
 The bootstrap and RO use the control interface (`common/control.h`, HEN's
