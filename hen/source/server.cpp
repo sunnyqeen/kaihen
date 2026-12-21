@@ -725,17 +725,19 @@ Result HenServer::adoptFilesystemRoot(Handle copied_root) {
     KaihenConfigProblems problems;
     if (R_FAILED(loadKaihenConfig(fs_root_, &config_, &problems)))
         config_ = KaihenConfig{};
-    LaunchTargets targets = {};
-    LaunchTargetProblems target_problems = {};
+    LaunchTargetProblems& target_problems = launchTargetsManager().problems();
+    target_problems = {};
     bool target_file_changed = false;
     bool target_file_exists = false;
     const Result targets_result = loadLaunchTargets(
-        fs_root_, config_.hbloader_override_button, &targets,
+        fs_root_, config_.hbloader_override_button,
+        &launchTargetsManager().targets(),
         &target_problems, &target_file_changed, &target_file_exists);
     if (R_SUCCEEDED(targets_result)) {
-        game_.setLaunchTargets(targets);
         if (target_file_changed)
-            writeLaunchTargetsLog(fs_root_, targets, target_problems,
+            writeLaunchTargetsLog(fs_root_,
+                                  launchTargetsManager().targets(),
+                                  target_problems,
                                   config_.has_hbloader_override_key,
                                   target_file_exists);
     } else {

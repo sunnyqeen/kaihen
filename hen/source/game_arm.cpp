@@ -335,7 +335,7 @@ const ounce::RetainedMemoryConfig& GameArm::memoryChannel() const {
 }
 
 void GameArm::setLaunchTargets(const LaunchTargets& targets) {
-    launch_targets_ = targets;
+    launchTargetsManager().setTargets(targets);
 }
 
 const char* GameArm::armedRoot(u64 folder_id) const {
@@ -402,7 +402,9 @@ Result GameArm::publishLaunchTargets(
     if (R_SUCCEEDED(rc))
         rc = channel.write(address, &published_count, sizeof(published_count));
     if (R_SUCCEEDED(rc)) {
-        LayeredFs::CodeFsLaunchTargets observed = {};
+        LayeredFs::CodeFsLaunchTargets& observed =
+            launchTargetsManager().readbackBuffer();
+        observed = {};
         rc = channel.read(address, &observed, sizeof(observed));
         if (R_SUCCEEDED(rc) &&
             (observed.count != published_count ||
@@ -531,17 +533,18 @@ Result GameArm::openPackage() {
     }
 
     trace_.write(GameTracePoint_CycleEntered);
-    LaunchTargets reloaded_targets = {};
-    LaunchTargetProblems target_problems = {};
+    LaunchTargetProblems& target_problems = launchTargetsManager().problems();
+    target_problems = {};
     bool targets_changed = false;
     bool targets_exist = false;
     const Result targets_result = loadLaunchTargets(
-        filesystem_root_, override_button_, &reloaded_targets,
+        filesystem_root_, override_button_,
+        &launchTargetsManager().targets(),
         &target_problems, &targets_changed, &targets_exist);
     if (R_SUCCEEDED(targets_result)) {
-        launch_targets_ = reloaded_targets;
         if (targets_changed)
-            writeLaunchTargetsLog(filesystem_root_, launch_targets_,
+            writeLaunchTargetsLog(filesystem_root_,
+                                  launchTargetsManager().targets(),
                                   target_problems, has_override_button_,
                                   targets_exist);
     } else {
@@ -609,9 +612,10 @@ Result GameArm::waitForInput() {
     if (applicationRunning()) return 0;
 
     if (layeredfs_binding_table_) {
-        LayeredFs::CodeFsLaunchTarget next[
-            LayeredFs::CodeFsLaunchTargetCapacity] = {};
-        const size_t count = matchLaunchTargets(launch_targets_, held, next);
+        const LaunchTargetMatches matches =
+            launchTargetsManager().match(held);
+        const auto* next = matches.entries;
+        const size_t count = matches.count;
         if (count) {
             const bool changed = count != armed_count_ ||
                 std::memcmp(next, armed_, count * sizeof(next[0]));
@@ -659,9 +663,10 @@ Result GameArm::waitForTarget() {
         Result result = pmdmntGetApplicationProcessId(&process_id);
         if (result == ProcessNotFound) {
             const u64 held = overrideButtonHeld();
-            LayeredFs::CodeFsLaunchTarget next[
-                LayeredFs::CodeFsLaunchTargetCapacity] = {};
-            const size_t count = matchLaunchTargets(launch_targets_, held, next);
+            const LaunchTargetMatches matches =
+                launchTargetsManager().match(held);
+            const auto* next = matches.entries;
+            const size_t count = matches.count;
             if (!count) {
                 if (published_launch_target_count_)
                     R_TRY(publishLaunchTargets(nullptr, 0));
@@ -691,6 +696,10 @@ Result GameArm::waitForTarget() {
             if (published_launch_target_count_)
                 R_TRY(publishLaunchTargets(nullptr, 0));
             status_.phase = HenGamePhase_WaitingForExit;
+            target_process_id_ = 0;
+            target_overlay_ready_process_ = 0;
+            state_ = State::WaitExit;
+            return 0;
         }
     }
 
@@ -843,7 +852,7 @@ u64 GameArm::sampleOverrideButton(bool* known) {
         fresh = true;
         held |= state.buttons;
     }
-    *known = fresh && !incomplete;
+    *known = fresh && (!incomplete || held != 0);
     trace_.write(GameTracePoint_InputSample, 0, *known ? 0 : 0xffffffffu);
     return held;
 }

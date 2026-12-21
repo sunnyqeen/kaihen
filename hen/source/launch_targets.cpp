@@ -161,6 +161,11 @@ void writeCombo(Writer& writer, u64 mask) {
 
 } // namespace
 
+LaunchTargetsManager& launchTargetsManager() {
+    static LaunchTargetsManager manager;
+    return manager;
+}
+
 void parseLaunchTargets(const char* text, size_t size, u64 hbloader_button,
                         LaunchTargets* targets,
                         LaunchTargetProblems* problems) {
@@ -171,14 +176,14 @@ void parseLaunchTargets(const char* text, size_t size, u64 hbloader_button,
     Text current_name = {"", 0};
     auto finishSection = [&]() {
         if (!current.active) return;
-        if (!current.has_title || !current.has_buttons || !current.has_root) {
-            drop(problems, current_name, LaunchTargetIssue::MissingKey,
+        if (current.invalid) {
+            drop(problems, current_name, LaunchTargetIssue::InvalidValue,
                  current.title_id ? LayeredFs::contentsFolderId(current.title_id) : 0,
                  current.buttons);
             return;
         }
-        if (current.invalid) {
-            drop(problems, current_name, LaunchTargetIssue::InvalidValue,
+        if (!current.has_title || !current.has_buttons || !current.has_root) {
+            drop(problems, current_name, LaunchTargetIssue::MissingKey,
                  current.title_id ? LayeredFs::contentsFolderId(current.title_id) : 0,
                  current.buttons);
             return;
@@ -312,6 +317,11 @@ size_t matchLaunchTargets(
         chosen_buttons[existing] = target.buttons;
     }
     return count;
+}
+
+LaunchTargetMatches LaunchTargetsManager::match(u64 held) {
+    const size_t count = matchLaunchTargets(targets_, held, matches_);
+    return {matches_, count};
 }
 
 size_t serializeLaunchTargetLog(const LaunchTargets& targets,

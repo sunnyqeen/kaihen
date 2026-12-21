@@ -120,9 +120,17 @@ void testLimitAndMatching() {
     assert(matchLaunchTargets(targets, KaihenButton_L, armed) == 1);
     assert(std::strcmp(armed[0].root, "/switch/low") == 0);
     assert(matchLaunchTargets(targets, KaihenButton_L | KaihenButton_ZL,
-                               armed) == 2);
-    assert(std::strcmp(armed[0].root, "/switch/high") == 0);
-    assert(std::strcmp(armed[1].root, "/switch/same") == 0);
+                               armed) == 3);
+    assert(std::strcmp(armed[0].root, "/switch/low") == 0);
+    assert(std::strcmp(armed[1].root, "/switch/high") == 0);
+    assert(std::strcmp(armed[2].root, "/switch/same") == 0);
+
+    LaunchTargetsManager& manager = launchTargetsManager();
+    manager.setTargets(targets);
+    const LaunchTargetMatches matches =
+        manager.match(KaihenButton_L | KaihenButton_ZL);
+    assert(matches.count == 3);
+    assert(std::strcmp(matches.entries[0].root, "/switch/low") == 0);
 
     constexpr char Tie[] =
         "[target.first]\ntitle_id = 0400486024dec000\nkeys = L+ZL\n"
