@@ -146,9 +146,9 @@ void writeLaunchTargetsLog(Handle filesystem_root,
         removeFile(filesystem_root, LaunchTargetsLogPath);
         return;
     }
-    char text[LaunchTargetsLogCapacity];
+    char* text = launchTargetsManager().logBuffer();
     const size_t size = serializeLaunchTargetLog(
-        targets, problems, text, sizeof(text),
+        targets, problems, text, LaunchTargetsLogCapacity,
         has_hbloader_override_key);
     if (!size) return;
     SdWriter writer;

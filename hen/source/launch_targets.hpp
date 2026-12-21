@@ -52,10 +52,36 @@ struct LaunchTargetProblems {
     u32 dropped_total;
 };
 
+struct LaunchTargetMatches {
+    const LayeredFs::CodeFsLaunchTarget* entries;
+    size_t count;
+};
+
+class LaunchTargetsManager {
+  public:
+    LaunchTargets& targets() { return targets_; }
+    const LaunchTargets& targets() const { return targets_; }
+    LaunchTargetProblems& problems() { return problems_; }
+    void setTargets(const LaunchTargets& targets) { targets_ = targets; }
+    LayeredFs::CodeFsLaunchTargets& readbackBuffer() { return readback_; }
+    char* logBuffer() { return log_buffer_; }
+    /// Reuses its result buffer; entries remain valid until the next match().
+    LaunchTargetMatches match(u64 held);
+
+  private:
+    LaunchTargets targets_ = {};
+    LaunchTargetProblems problems_ = {};
+    LayeredFs::CodeFsLaunchTargets readback_ = {};
+    LayeredFs::CodeFsLaunchTarget matches_[
+        LayeredFs::CodeFsLaunchTargetCapacity] = {};
+    char log_buffer_[LaunchTargetsLogCapacity] = {};
+};
+
 static_assert(MaxLaunchTargets <= LayeredFs::CodeFsLaunchTargetCapacity);
 static_assert(LaunchTargetRootCapacity ==
               sizeof(((LayeredFs::CodeFsLaunchTarget*)nullptr)->root));
 
+LaunchTargetsManager& launchTargetsManager();
 void parseLaunchTargets(const char* text, size_t size, u64 hbloader_button,
                         LaunchTargets* targets,
                         LaunchTargetProblems* problems);

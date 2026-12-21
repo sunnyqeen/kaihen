@@ -154,7 +154,6 @@ class GameArm {
     u64 layeredfs_binding_table_ = 0;
     u64 published_donor_object_ = 0;
     u64 published_homebrew_program_ = 0;
-    LaunchTargets launch_targets_ = {};
     LayeredFs::CodeFsLaunchTarget armed_[LayeredFs::CodeFsLaunchTargetCapacity] = {};
     size_t armed_count_ = 0;
     size_t published_launch_target_count_ = 0;
