@@ -25,6 +25,9 @@ namespace LayeredFs {
 
 constexpr size_t CodeFsMaxFiles = 64;
 constexpr size_t CodeFsModPathCapacity = 256;
+/// The longest launch target root that leaves room for "/exefs.nsp".
+constexpr size_t CodeFsLaunchTargetRootCapacity =
+    CodeFsModPathCapacity - sizeof("/exefs.nsp") + 1;
 constexpr size_t CodeFsMaxPatches = 64;
 
 struct CodeFsPatchFile {
@@ -55,6 +58,9 @@ struct CodeFsMountWorkspace {
     char module_path[CodeFsModPathCapacity];
     char package_path[CodeFsModPathCapacity];
     char patch_scan_path[SdTreePathCapacity];
+    /// The launch target root copied from the binding table, which HEN may
+    /// clear while the view is being built.
+    char target_root[CodeFsLaunchTargetRootCapacity];
     size_t loose_count;
     size_t package_count;
     bool has_package;

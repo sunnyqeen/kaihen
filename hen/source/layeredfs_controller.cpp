@@ -220,7 +220,6 @@ void LayeredFsController::stepApplicationLaunch() {
     if (launch.process_id != last_prepared_process_) {
         last_prepared_process_ = launch.process_id;
         const Result result = prepareApplicationOverlay(launch.program_id);
-        game_.launchOverlayPrepared(launch.process_id);
         const HenApplicationLaunchStatus observed =
             application_hook_.status();
         const bool published = R_SUCCEEDED(result) &&
@@ -495,7 +494,7 @@ void LayeredFsController::checkHealth() {
 
 /// Writes one line that says whether mods are on, and if not, why.
 void LayeredFsController::writeStatusFile() const {
-    char text[256];
+    char text[512]; // Holds the longest launch target root.
     const HenLayeredFsStatus& status = status_;
     int length = 0;
     switch (status.phase) {
@@ -505,11 +504,9 @@ void LayeredFsController::writeStatusFile() const {
         if (!last_folder_id_) {
             length = std::snprintf(text, sizeof(text), "LayeredFS: on\n");
         } else {
-            if (last_root_[0]) {
-                length = std::snprintf(text, sizeof(text), "sdmc:%s/\n",
-                                       last_root_);
-                break;
-            }
+            char default_root[40];
+            std::snprintf(default_root, sizeof(default_root),
+                          "/kaihen/contents/%016lx", last_folder_id_);
             char image[80] = "";
             if (last_has_image_ && last_image_parts_) {
                 std::snprintf(image, sizeof(image), ", romfs.bin in %u part%s",
@@ -520,8 +517,9 @@ void LayeredFsController::writeStatusFile() const {
             }
             length = std::snprintf(text, sizeof(text),
                 "LayeredFS: on\nLast game: mods read from "
-                "sdmc:/kaihen/contents/%016lx/ (%u loose RomFS files%s%s)\n",
-                last_folder_id_, static_cast<unsigned>(last_loose_files_),
+                "sdmc:%s/ (%u loose RomFS files%s%s)\n",
+                last_root_[0] ? last_root_ : default_root,
+                static_cast<unsigned>(last_loose_files_),
                 image,
                 last_image_replaces_ ? ", replacing the game's RomFS" : "");
         }
