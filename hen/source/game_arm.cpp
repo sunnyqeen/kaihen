@@ -334,11 +334,11 @@ const ounce::RetainedMemoryConfig& GameArm::memoryChannel() const {
     return memory_config_;
 }
 
-const char* GameArm::armedRoot(u64 folder_id) const {
-    for (size_t index = 0; index < armed_count_; index++) {
-        if (armed_[index].folder_id == folder_id) return armed_[index].root;
-    }
-    return nullptr;
+bool GameArm::armedRoot(u64 folder_id,
+                        char (&out)[LaunchTargetRootCapacity]) const {
+    const char* root = target_armed_
+        ? LayeredFs::findCodeFsLaunchTarget(&armed_, folder_id) : nullptr;
+    return root && LayeredFs::expandCodeFsLaunchRoot(root, folder_id, out);
 }
 
 /// Names the Switch 1 game whose code mounts serve nx-hbloader as rtld, or
@@ -366,43 +366,41 @@ Result GameArm::publishHomebrewProgram(u64 program_id) {
     return 0;
 }
 
-Result GameArm::publishLaunchTargets(
-    const LayeredFs::CodeFsLaunchTarget* targets, size_t count) {
+Result GameArm::publishLaunchTarget(
+    const LayeredFs::CodeFsLaunchTarget* target) {
     if (!layeredfs_binding_table_)
-        return count ? MAKERESULT(Module_Libnx, LibnxError_NotInitialized) : 0;
-    R_UNLESS(count <= LayeredFs::CodeFsLaunchTargetCapacity &&
-             (!count || targets), UnexpectedState);
+        return target ? MAKERESULT(Module_Libnx, LibnxError_NotInitialized) : 0;
     const u64 address = layeredfs_binding_table_ +
-        offsetof(LayeredFs::CodeFsBindingTable, launch_targets);
+        offsetof(LayeredFs::CodeFsBindingTable, launch_target);
     LayeredFsHeapChannel channel(memory_config_.storage,
                                  memory_config_.pointer_offset,
                                  memory_config_.data_offset);
     R_TRY(channel.begin());
-    u64 zero = 0;
-    Result rc = channel.write(address, &zero, sizeof(zero));
-    if (R_SUCCEEDED(rc) && count) {
-        rc = channel.write(address + offsetof(LayeredFs::CodeFsLaunchTargets,
-                                              entries),
-                           targets, count * sizeof(*targets));
+    // folder_ids[0] says whether the entry is published, so it goes last.
+    constexpr size_t FirstSize = sizeof(u64);
+    const u64 zero = 0;
+    Result rc = channel.write(address, &zero, FirstSize);
+    if (R_SUCCEEDED(rc) && target) {
+        rc = channel.write(address + FirstSize,
+                           reinterpret_cast<const u8*>(target) + FirstSize,
+                           sizeof(*target) - FirstSize);
+        if (R_SUCCEEDED(rc))
+            rc = channel.write(address, &target->folder_ids[0], FirstSize);
     }
-    const u64 published_count = count;
-    if (R_SUCCEEDED(rc))
-        rc = channel.write(address, &published_count, sizeof(published_count));
     if (R_SUCCEEDED(rc)) {
-        LayeredFs::CodeFsLaunchTargets& observed =
+        LayeredFs::CodeFsLaunchTarget& observed =
             launchTargetsManager().readbackBuffer();
         observed = {};
         rc = channel.read(address, &observed, sizeof(observed));
         if (R_SUCCEEDED(rc) &&
-            (observed.count != published_count ||
-             (count && std::memcmp(observed.entries, targets,
-                                   count * sizeof(*targets)))))
+            (target ? std::memcmp(&observed, target, sizeof(observed)) != 0
+                    : observed.folder_ids[0] != 0))
             rc = UnexpectedState;
     }
     const Result restore = channel.restore();
     if (R_FAILED(rc)) return rc;
     if (R_FAILED(restore)) return restore;
-    published_launch_target_count_ = count;
+    target_published_ = target != nullptr;
     return 0;
 }
 
@@ -571,9 +569,9 @@ Result GameArm::openPackage() {
         status_.phase = HenGamePhase_RecoveringGate;
         return 0;
     }
-    if (published_launch_target_count_)
-        R_TRY(publishLaunchTargets(nullptr, 0));
-    armed_count_ = 0;
+    if (target_published_)
+        R_TRY(publishLaunchTarget(nullptr));
+    target_armed_ = false;
     state_ = State::WaitForInput;
     status_.phase = HenGamePhase_WaitingForGame;
     return 0;
@@ -597,26 +595,23 @@ Result GameArm::waitForInput() {
     if (applicationRunning()) return 0;
 
     if (layeredfs_binding_table_) {
-        const LaunchTargetMatches matches =
+        const LayeredFs::CodeFsLaunchTarget* next =
             launchTargetsManager().match(held);
-        const auto* next = matches.entries;
-        const size_t count = matches.count;
-        if (count) {
-            const bool changed = count != armed_count_ ||
-                std::memcmp(next, armed_, count * sizeof(next[0]));
-            if (changed) {
-                R_TRY(publishLaunchTargets(next, count));
-                std::memcpy(armed_, next, count * sizeof(next[0]));
-                armed_count_ = count;
+        if (next) {
+            if (!target_armed_ ||
+                std::memcmp(next, &armed_, sizeof(armed_))) {
+                R_TRY(publishLaunchTarget(next));
+                armed_ = *next;
+                target_armed_ = true;
             }
             state_ = State::TargetArmed;
             status_.phase = HenGamePhase_WaitingForGame;
             return 0;
         }
     }
-    if (armed_count_ || published_launch_target_count_) {
-        R_TRY(publishLaunchTargets(nullptr, 0));
-        armed_count_ = 0;
+    if (target_armed_ || target_published_) {
+        R_TRY(publishLaunchTarget(nullptr));
+        target_armed_ = false;
     }
 
     if (!(held & override_button_)) return 0;
@@ -645,23 +640,19 @@ Result GameArm::waitForTarget() {
     Result result = pmdmntGetApplicationProcessId(&process_id);
     if (result == ProcessNotFound) {
         const u64 held = overrideButtonHeld();
-        const LaunchTargetMatches matches =
+        const LayeredFs::CodeFsLaunchTarget* next =
             launchTargetsManager().match(held);
-        const auto* next = matches.entries;
-        const size_t count = matches.count;
-        if (!count) {
-            if (published_launch_target_count_)
-                R_TRY(publishLaunchTargets(nullptr, 0));
-            armed_count_ = 0;
+        if (!next) {
+            if (target_published_)
+                R_TRY(publishLaunchTarget(nullptr));
+            target_armed_ = false;
             state_ = State::OpenPackage;
             return 0;
         }
-        const bool changed = count != armed_count_ ||
-            std::memcmp(next, armed_, count * sizeof(next[0]));
-        if (changed) {
-            R_TRY(publishLaunchTargets(next, count));
-            std::memcpy(armed_, next, count * sizeof(next[0]));
-            armed_count_ = count;
+        if (!target_armed_ || std::memcmp(next, &armed_, sizeof(armed_))) {
+            R_TRY(publishLaunchTarget(next));
+            armed_ = *next;
+            target_armed_ = true;
         }
         return 0;
     }
@@ -672,8 +663,8 @@ Result GameArm::waitForTarget() {
     if (result == ProcessNotFound) return 0;
     if (R_FAILED(result)) return result;
     if (!isApplicationProgram(active_title_)) return UnexpectedState;
-    if (published_launch_target_count_)
-        R_TRY(publishLaunchTargets(nullptr, 0));
+    if (target_published_)
+        R_TRY(publishLaunchTarget(nullptr));
     status_.phase = HenGamePhase_WaitingForExit;
     state_ = State::WaitExit;
     return 0;

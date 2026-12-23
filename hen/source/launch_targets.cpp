@@ -20,20 +20,11 @@ using IniText::Text;
 using IniText::trim;
 using IniText::withoutComment;
 
-constexpr u64 KnownButtons =
-    KaihenButton_A | KaihenButton_B | KaihenButton_X | KaihenButton_Y |
-    KaihenButton_StickL | KaihenButton_StickR | KaihenButton_L |
-    KaihenButton_R | KaihenButton_ZL | KaihenButton_ZR |
-    KaihenButton_Plus | KaihenButton_Minus | KaihenButton_Left |
-    KaihenButton_Up | KaihenButton_Right | KaihenButton_Down;
-
 struct Section {
     char name[33];
-    u64 title_id;
-    u64 buttons;
+    u64 folder_ids[MaxLaunchTargetFolders];
+    u64 button;
     char root[LaunchTargetRootCapacity];
-    bool has_title;
-    bool has_buttons;
     bool has_root;
     bool invalid;
     bool active;
@@ -51,27 +42,41 @@ void copyText(char* output, size_t capacity, Text text) {
     output[count] = '\0';
 }
 
-bool parseCombo(Text text, u64* buttons) {
-    if (!text.size) return false;
-    u64 mask = 0;
+/// Parses a comma-separated list of folder IDs or program IDs into distinct
+/// folder IDs.
+bool parseFolderIds(Text value, u64 (&folder_ids)[MaxLaunchTargetFolders]) {
+    u64 parsed[MaxLaunchTargetFolders] = {};
+    size_t count = 0;
     size_t start = 0;
-    while (start < text.size) {
+    while (true) {
         size_t end = start;
-        while (end < text.size && text.data[end] != '+') end++;
-        if (end == start) return false;
-        u64 button = 0;
-        if (!IniText::parseButton({text.data + start, end - start}, &button) ||
-            (mask & button))
+        while (end < value.size && value.data[end] != ',') end++;
+        u64 program_id = 0;
+        if (!IniText::parseProgramId(
+                trim({value.data + start, end - start}), &program_id) ||
+            !LayeredFs::isApplicationProgramId(program_id))
             return false;
-        mask |= button;
+        const u64 folder_id = LayeredFs::contentsFolderId(program_id);
+        size_t index = 0;
+        while (index < count && parsed[index] != folder_id) index++;
+        if (index == count) {
+            if (count == MaxLaunchTargetFolders) return false;
+            parsed[count++] = folder_id;
+        }
+        if (end == value.size) break;
         start = end + 1;
     }
-    if (text.data[text.size - 1] == '+') return false;
-    *buttons = mask;
+    std::memcpy(folder_ids, parsed, sizeof(parsed));
     return true;
 }
 
 bool normalizeRoot(Text value, char (&output)[LaunchTargetRootCapacity]) {
+    // Only the SD card is supported, so the stored root has no device prefix.
+    constexpr char Device[] = "sdmc:";
+    constexpr size_t DeviceLength = sizeof(Device) - 1;
+    if (value.size >= DeviceLength &&
+        std::memcmp(value.data, Device, DeviceLength) == 0)
+        value = {value.data + DeviceLength, value.size - DeviceLength};
     if (!value.size || value.data[0] != '/') return false;
     if (value.size > LaunchTargetRootCapacity) return false;
     for (size_t index = 0; index < value.size; index++) {
@@ -90,19 +95,20 @@ bool normalizeRoot(Text value, char (&output)[LaunchTargetRootCapacity]) {
     if (length >= LaunchTargetRootCapacity || length == 1) return false;
     std::memcpy(output, value.data, length);
     output[length] = '\0';
-    return true;
+    // The expanded path must fit too; every folder ID has the same length.
+    char expanded[LaunchTargetRootCapacity];
+    return LayeredFs::expandCodeFsLaunchRoot(output, 0, expanded);
 }
 
 void drop(LaunchTargetProblems* problems, Text name, LaunchTargetIssue issue,
-          u64 folder_id = 0, u64 buttons = 0, u8 conflict = 0xff) {
+          u64 button = 0, u8 conflict = 0xff) {
     problems->dropped_total++;
-    if (problems->dropped_count == MaxLaunchTargets) return;
+    if (problems->dropped_count == MaxDroppedLaunchTargets) return;
     DroppedLaunchTarget& dropped = problems->dropped[problems->dropped_count++];
     copyText(dropped.name, sizeof(dropped.name), name);
     dropped.issue = issue;
     dropped.conflicts_with = conflict;
-    dropped.folder_id = folder_id;
-    dropped.buttons = buttons;
+    dropped.button = button;
 }
 
 struct Writer {
@@ -143,20 +149,13 @@ struct Writer {
     }
 };
 
-void writeCombo(Writer& writer, u64 mask) {
-    bool first = true;
-    for (unsigned bit = 0; bit < 16; bit++) {
-        const u64 button = 1ull << bit;
-        if (!(mask & button)) continue;
-        const char* name = IniText::buttonName(button);
-        if (!name) {
-            writer.failed = true;
-            return;
-        }
-        if (!first) writer.append("+");
-        writer.append(name);
-        first = false;
+void writeButton(Writer& writer, u64 button) {
+    const char* name = IniText::buttonName(button);
+    if (!name) {
+        writer.failed = true;
+        return;
     }
+    writer.append(name);
 }
 
 } // namespace
@@ -178,41 +177,36 @@ void parseLaunchTargets(const char* text, size_t size, u64 hbloader_button,
         if (!current.active) return;
         if (current.invalid) {
             drop(problems, current_name, LaunchTargetIssue::InvalidValue,
-                 current.title_id ? LayeredFs::contentsFolderId(current.title_id) : 0,
-                 current.buttons);
+                 current.button);
             return;
         }
-        if (!current.has_title || !current.has_buttons || !current.has_root) {
+        if (!current.folder_ids[0] || !current.button || !current.has_root) {
             drop(problems, current_name, LaunchTargetIssue::MissingKey,
-                 current.title_id ? LayeredFs::contentsFolderId(current.title_id) : 0,
-                 current.buttons);
+                 current.button);
             return;
         }
-        if (current.buttons == hbloader_button) {
+        if (current.button == hbloader_button) {
             drop(problems, current_name, LaunchTargetIssue::SameAsHbloader,
-                 LayeredFs::contentsFolderId(current.title_id),
-                 current.buttons);
+                 current.button);
             return;
         }
-        const u64 folder_id = LayeredFs::contentsFolderId(current.title_id);
         for (size_t index = 0; index < targets->count; index++) {
-            const LaunchTarget& prior = targets->targets[index];
-            if (prior.folder_id == folder_id &&
-                prior.buttons == current.buttons) {
+            if (targets->targets[index].button == current.button) {
                 drop(problems, current_name, LaunchTargetIssue::Conflict,
-                     folder_id, current.buttons, static_cast<u8>(index));
+                     current.button, static_cast<u8>(index));
                 return;
             }
         }
         if (targets->count == MaxLaunchTargets) {
             drop(problems, current_name, LaunchTargetIssue::TooMany,
-                 folder_id, current.buttons);
+                 current.button);
             return;
         }
         LaunchTarget& target = targets->targets[targets->count++];
         std::memcpy(target.name, current.name, sizeof(target.name));
-        target.folder_id = folder_id;
-        target.buttons = current.buttons;
+        std::memcpy(target.folder_ids, current.folder_ids,
+                    sizeof(target.folder_ids));
+        target.button = current.button;
         std::memcpy(target.root, current.root, sizeof(target.root));
     };
 
@@ -259,23 +253,12 @@ void parseLaunchTargets(const char* text, size_t size, u64 hbloader_button,
         const Text value = trim({equals + 1,
                                  static_cast<size_t>(line.data + line.size -
                                                      equals - 1)});
-        if (key.equals("title_id")) {
-            u64 title_id = 0;
-            if (!IniText::parseProgramId(value, &title_id) ||
-                !LayeredFs::isApplicationProgramId(title_id)) {
+        if (key.equals("folder_id")) {
+            if (!parseFolderIds(value, current.folder_ids))
                 current.invalid = true;
-            } else {
-                current.title_id = title_id;
-                current.has_title = true;
-            }
-        } else if (key.equals("keys")) {
-            u64 buttons = 0;
-            if (!parseCombo(value, &buttons) || (buttons & ~KnownButtons)) {
+        } else if (key.equals("key")) {
+            if (!IniText::parseButton(value, &current.button))
                 current.invalid = true;
-            } else {
-                current.buttons = buttons;
-                current.has_buttons = true;
-            }
         } else if (key.equals("root_path")) {
             if (!normalizeRoot(value, current.root)) {
                 current.invalid = true;
@@ -287,41 +270,25 @@ void parseLaunchTargets(const char* text, size_t size, u64 hbloader_button,
     finishSection();
 }
 
-size_t matchLaunchTargets(
-    const LaunchTargets& targets, u64 held,
-    LayeredFs::CodeFsLaunchTarget (&out)[
-        LayeredFs::CodeFsLaunchTargetCapacity]) {
-    std::memset(out, 0, sizeof(out));
-    u64 chosen_buttons[LayeredFs::CodeFsLaunchTargetCapacity] = {};
-    size_t count = 0;
+const LaunchTarget* matchLaunchTargets(const LaunchTargets& targets,
+                                       u64 held) {
     const size_t bounded = targets.count < MaxLaunchTargets
         ? targets.count : MaxLaunchTargets;
     for (size_t index = 0; index < bounded; index++) {
-        const LaunchTarget& target = targets.targets[index];
-        if (!target.buttons || (held & target.buttons) != target.buttons)
-            continue;
-        size_t existing = 0;
-        for (; existing < count; existing++)
-            if (out[existing].folder_id == target.folder_id) break;
-        if (existing < count) {
-            if (__builtin_popcountll(target.buttons) <=
-                __builtin_popcountll(chosen_buttons[existing]))
-                continue;
-        } else {
-            if (count == LayeredFs::CodeFsLaunchTargetCapacity) break;
-            existing = count++;
-        }
-        out[existing].folder_id = target.folder_id;
-        std::memcpy(out[existing].root, target.root,
-                    sizeof(out[existing].root));
-        chosen_buttons[existing] = target.buttons;
+        if (held & targets.targets[index].button)
+            return &targets.targets[index];
     }
-    return count;
+    return nullptr;
 }
 
-LaunchTargetMatches LaunchTargetsManager::match(u64 held) {
-    const size_t count = matchLaunchTargets(targets_, held, matches_);
-    return {matches_, count};
+const LayeredFs::CodeFsLaunchTarget* LaunchTargetsManager::match(u64 held) {
+    const LaunchTarget* target = matchLaunchTargets(targets_, held);
+    if (!target) return nullptr;
+    match_ = {};
+    std::memcpy(match_.folder_ids, target->folder_ids,
+                sizeof(match_.folder_ids));
+    std::memcpy(match_.root, target->root, sizeof(match_.root));
+    return &match_;
 }
 
 size_t serializeLaunchTargetLog(const LaunchTargets& targets,
@@ -335,13 +302,19 @@ size_t serializeLaunchTargetLog(const LaunchTargets& targets,
     for (size_t index = 0; index < targets.count &&
                             index < MaxLaunchTargets; index++) {
         const LaunchTarget& target = targets.targets[index];
-        writer.format("loaded %s: %016llx ", target.name,
-                      static_cast<unsigned long long>(target.folder_id));
-        writeCombo(writer, target.buttons);
-        writer.format(" -> %s\n", target.root);
+        writer.format("loaded %s: ", target.name);
+        for (size_t id = 0; id < MaxLaunchTargetFolders &&
+                            target.folder_ids[id]; id++) {
+            writer.format("%s%016llx", id ? "," : "",
+                static_cast<unsigned long long>(target.folder_ids[id]));
+        }
+        writer.append(" ");
+        writeButton(writer, target.button);
+        writer.format(" -> sdmc:%s\n", target.root);
     }
-    const size_t dropped_count = problems.dropped_count < MaxLaunchTargets
-        ? problems.dropped_count : MaxLaunchTargets;
+    const size_t dropped_count =
+        problems.dropped_count < MaxDroppedLaunchTargets
+            ? problems.dropped_count : MaxDroppedLaunchTargets;
     for (size_t index = 0; index < dropped_count; index++) {
         const DroppedLaunchTarget& dropped = problems.dropped[index];
         writer.format("dropped %s: ", dropped.name);
@@ -353,18 +326,17 @@ size_t serializeLaunchTargetLog(const LaunchTargets& targets,
             writer.append("a value is invalid\n");
             break;
         case LaunchTargetIssue::SameAsHbloader:
-            writer.append("keys ");
-            writeCombo(writer, dropped.buttons);
-            writer.append(" are the hbmenu button (");
+            writer.append("key ");
+            writeButton(writer, dropped.button);
+            writer.append(" is the hbmenu button (");
             writer.append(has_hbloader_override_key
                 ? "[hbloader] override_key)\n"
                 : "built-in default; set [hbloader] override_key in kaihen.ini to change it)\n");
             break;
         case LaunchTargetIssue::Conflict: {
-            writer.append("keys ");
-            writeCombo(writer, dropped.buttons);
-            writer.format(" and game %016llx are already used by ",
-                          static_cast<unsigned long long>(dropped.folder_id));
+            writer.append("key ");
+            writeButton(writer, dropped.button);
+            writer.append(" is already used by ");
             const size_t prior = dropped.conflicts_with;
             writer.format("%s\n", prior < targets.count &&
                           prior < MaxLaunchTargets
