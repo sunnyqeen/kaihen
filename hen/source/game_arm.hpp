@@ -53,7 +53,9 @@ class GameArm {
         override_button_ = button;
         has_override_button_ = explicit_key;
     }
-    const char* armedRoot(u64 folder_id) const;
+    /// The armed target's root for the game, expanded. False when the game
+    /// uses its own folder.
+    bool armedRoot(u64 folder_id, char (&out)[LaunchTargetRootCapacity]) const;
     /// The FS-owned table is published only after the built-in resident and
     /// its CodeFS hooks are installed. Zero means LayeredFS is not active.
     Result setLayeredFsBindingTable(u64 address);
@@ -127,8 +129,8 @@ class GameArm {
     Result pollProcessExit();
     Result publishCodeFsDonor(u64 object);
     Result publishHomebrewProgram(u64 program_id);
-    Result publishLaunchTargets(
-        const LayeredFs::CodeFsLaunchTarget* targets, size_t count);
+    /// Null clears the published target.
+    Result publishLaunchTarget(const LayeredFs::CodeFsLaunchTarget* target);
     Result restoreGate(Result result, State on_success = State::WaitProcess);
     void resumeAfterRestore(State target);
     Result inspectGameRequest(const u8 request[ounce::LoaderRequestSize], GameRequest& kind,
@@ -151,9 +153,10 @@ class GameArm {
     u64 layeredfs_binding_table_ = 0;
     u64 published_donor_object_ = 0;
     u64 published_homebrew_program_ = 0;
-    LayeredFs::CodeFsLaunchTarget armed_[LayeredFs::CodeFsLaunchTargetCapacity] = {};
-    size_t armed_count_ = 0;
-    size_t published_launch_target_count_ = 0;
+    // armed_ outlives the published copy, for the RomFS overlay.
+    LayeredFs::CodeFsLaunchTarget armed_ = {};
+    bool target_armed_ = false;
+    bool target_published_ = false;
     ounce::DomainMountConfig current_mount_ = {};
     std::optional<GameMemory> memory_;
     std::optional<GamePackage> package_;

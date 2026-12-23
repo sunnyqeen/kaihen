@@ -17,6 +17,7 @@
 #include "codefs_bindings.hpp"
 #include "codefs_directory_view.hpp"
 #include "program_id.hpp"
+#include "storage_bindings.hpp"
 
 #include <stdint.h>
 
@@ -170,21 +171,12 @@ extern "C" void layeredfsObserveCodeFsMount(
                         __ATOMIC_ACQUIRE) == requested_program_id;
     const char* target_root = nullptr;
     if (!homebrew) {
-        target_root = findCodeFsLaunchTarget(
-            &layeredfsCodeFsBindings->launch_targets, requested_program_id);
-        if (target_root) {
-            size_t length = 0;
-            while (length < sizeof(slot->workspace.target_root) &&
-                   target_root[length]) {
-                slot->workspace.target_root[length] = target_root[length];
-                length++;
-            }
-            if (length == sizeof(slot->workspace.target_root)) {
-                target_root = nullptr;
-            } else {
-                slot->workspace.target_root[length] = '\0';
-                target_root = slot->workspace.target_root;
-            }
+        const char* root = findCodeFsLaunchTarget(
+            &layeredfsCodeFsBindings->launch_target, requested_program_id);
+        if (root && expandCodeFsLaunchRoot(
+                        root, contentsFolderId(requested_program_id),
+                        slot->workspace.target_root)) {
+            target_root = slot->workspace.target_root;
         }
     }
     const CodeFsMountResult prepared = homebrew

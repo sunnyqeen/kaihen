@@ -53,28 +53,43 @@ afresh at HEN's first write. It is off by default, and nothing is kept then.
 
 ## Launch targets
 
-`sdmc:/kaihen/config/targets.ini` can bind a button combo and a game title to
-another LayeredFS root. When every button in `keys` is held as the title
-launches, the target root supplies that game's `exefs/`, `exefs.nsp`,
-`romfs/`, `romfs.bin` and `romfs.replace`; without a matching held combo,
-the title's normal `/kaihen/contents/<folder-id>/` folder is used.
+`sdmc:/kaihen/config/targets.ini` can bind a button to another LayeredFS root
+for up to four game titles. When the button in `key` is held as one of those
+titles launches, the target root supplies the game's `exefs/`, `exefs.nsp`,
+`romfs/`, `romfs.bin` and `romfs.replace`; otherwise the title's normal
+`/kaihen/contents/<folder_id>/` folder is used.
 
 ```ini
 [target.mymod]
-title_id = 0100XXXXXXXXXXXX
-keys = L+ZL
+folder_id = 0100XXXXXXXXX000, 0400XXXXXXXXX000
+key = L
 root_path = /switch/custom_target
 ```
 
-`title_id` is the game's 16-digit program ID; its final three hex digits do
-not affect the folder match. `keys` uses the names listed for
-`[hbloader] override_key`, joined by `+`. A target cannot use that override
-button by itself, so hbmenu keeps its shortcut; a combo that also includes
-the override button, such as `R+L`, is allowed and takes precedence when
-held. `root_path` must be an absolute path without `..` path segments or a
-device prefix, and is limited to 245 characters. HEN writes the loaded and
-dropped targets to `sdmc:/kaihen/config/targets.log`. Changes are read after
-the running application exits, without restarting HEN.
+`folder_id` is one to four 16-digit folder IDs, as in `contents/<folder_id>/`,
+separated by commas. A program ID works too, since its final three hex digits
+do not affect the folder match. `key` is one button,
+with the names listed for `[hbloader] override_key`. Each target needs its
+own button, and a target cannot use the override button, so hbmenu keeps its
+shortcut. When the buttons of two targets are held, the one listed first in
+the file is used. At most four targets are loaded.
+
+`root_path` is a path on the SD card, with or without the `sdmc:` prefix;
+other device prefixes are not accepted. The path must be absolute, without
+`..` path segments, and is limited to 245 characters after the prefix.
+`{folder_id}` in it stands for the
+launched title's folder ID in lowercase, so that each title has its own
+folder, and the limit applies to the path after that replacement. Without
+`{folder_id}`, the titles share one folder:
+
+- A loose `romfs/` is merged over each title's own RomFS. Use `romfs.bin`
+  with `romfs.replace` to give every title the same RomFS.
+- A `main.npdm` is used only when it matches the title's own, so it usually
+  cannot serve several titles.
+
+HEN writes the loaded and dropped targets to
+`sdmc:/kaihen/config/targets.log`. Changes are read after the running
+application exits, without restarting HEN.
 
 ## Control interface
 

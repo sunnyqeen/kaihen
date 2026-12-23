@@ -392,7 +392,9 @@ build/builtin-resident.elf: build/builtin-resident-header.o \
 
 build/builtin-resident.bin: build/builtin-resident.elf
 	$(A64_PREFIX)objcopy -O binary $< $@
-	@test $$(wc -c < $@ | tr -d ' ') -le $$(($(BUILTIN_CODE_SIZE)))
+	@size=$$(wc -c < $@ | tr -d ' '); limit=$$(($(BUILTIN_CODE_SIZE))); \
+	    echo "builtin resident: $$size of $$limit bytes"; \
+	    test $$size -le $$limit
 
 # The tail resident uses the tiny code model, which addresses everything
 # PC-relatively at byte granularity, so the same image runs at any 4-byte

@@ -12,16 +12,19 @@
 
 constexpr char LaunchTargetsPath[] = "/kaihen/config/targets.ini";
 constexpr char LaunchTargetsLogPath[] = "/kaihen/config/targets.log";
-constexpr size_t MaxLaunchTargets = 16;
+constexpr size_t MaxLaunchTargets = 4;
+constexpr size_t MaxLaunchTargetFolders =
+    LayeredFs::CodeFsLaunchTargetFolderCapacity;
+constexpr size_t MaxDroppedLaunchTargets = 16;
 constexpr size_t LaunchTargetRootCapacity = 246;
 constexpr size_t LaunchTargetsMaxSize = 0x4000;
 constexpr size_t LaunchTargetsLogCapacity = 8192;
 
 struct LaunchTarget {
     char name[33];
-    u64 folder_id;
-    u64 buttons;
-    char root[LaunchTargetRootCapacity];
+    u64 folder_ids[MaxLaunchTargetFolders]; // Unused entries are zero.
+    u64 button;                             // One bit, unique among targets.
+    char root[LaunchTargetRootCapacity];    // {folder_id} not yet expanded.
 };
 
 struct LaunchTargets {
@@ -41,20 +44,14 @@ struct DroppedLaunchTarget {
     char name[33];
     LaunchTargetIssue issue;
     u8 conflicts_with;
-    u64 folder_id;
-    u64 buttons;
+    u64 button;
 };
 
 struct LaunchTargetProblems {
     u32 malformed_lines;
-    DroppedLaunchTarget dropped[MaxLaunchTargets];
+    DroppedLaunchTarget dropped[MaxDroppedLaunchTargets];
     size_t dropped_count;
     u32 dropped_total;
-};
-
-struct LaunchTargetMatches {
-    const LayeredFs::CodeFsLaunchTarget* entries;
-    size_t count;
 };
 
 class LaunchTargetsManager {
@@ -63,23 +60,22 @@ class LaunchTargetsManager {
     const LaunchTargets& targets() const { return targets_; }
     LaunchTargetProblems& problems() { return problems_; }
     void setTargets(const LaunchTargets& targets) { targets_ = targets; }
-    LayeredFs::CodeFsLaunchTargets& readbackBuffer() { return readback_; }
+    LayeredFs::CodeFsLaunchTarget& readbackBuffer() { return readback_; }
     char* logBuffer() { return log_buffer_; }
-    /// Reuses its result buffer; entries remain valid until the next match().
-    LaunchTargetMatches match(u64 held);
+    /// The entry to publish for the held buttons, or null. It remains valid
+    /// until the next match().
+    const LayeredFs::CodeFsLaunchTarget* match(u64 held);
 
   private:
     LaunchTargets targets_ = {};
     LaunchTargetProblems problems_ = {};
-    LayeredFs::CodeFsLaunchTargets readback_ = {};
-    LayeredFs::CodeFsLaunchTarget matches_[
-        LayeredFs::CodeFsLaunchTargetCapacity] = {};
+    LayeredFs::CodeFsLaunchTarget readback_ = {};
+    LayeredFs::CodeFsLaunchTarget match_ = {};
     char log_buffer_[LaunchTargetsLogCapacity] = {};
 };
 
-static_assert(MaxLaunchTargets <= LayeredFs::CodeFsLaunchTargetCapacity);
 static_assert(LaunchTargetRootCapacity ==
-              sizeof(((LayeredFs::CodeFsLaunchTarget*)nullptr)->root));
+              LayeredFs::CodeFsLaunchTargetRootCapacity);
 
 LaunchTargetsManager& launchTargetsManager();
 void parseLaunchTargets(const char* text, size_t size, u64 hbloader_button,
@@ -93,10 +89,8 @@ void writeLaunchTargetsLog(Handle filesystem_root,
                            const LaunchTargets& targets,
                            const LaunchTargetProblems& problems,
                            bool has_hbloader_override_key, bool exists);
-size_t matchLaunchTargets(
-    const LaunchTargets& targets, u64 held,
-    LayeredFs::CodeFsLaunchTarget (&out)[
-        LayeredFs::CodeFsLaunchTargetCapacity]);
+/// The first target in the file whose button is held, or null.
+const LaunchTarget* matchLaunchTargets(const LaunchTargets& targets, u64 held);
 size_t serializeLaunchTargetLog(const LaunchTargets& targets,
                                 const LaunchTargetProblems& problems,
                                 char* output, size_t capacity,

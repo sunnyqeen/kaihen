@@ -300,8 +300,10 @@ Result LayeredFsController::prepareApplicationOverlay(u64 program_id) {
     if (!resources.catalog)
         return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
 
+    char target_root[LaunchTargetRootCapacity];
     const char* const root = game_.armedRoot(
-        LayeredFs::contentsFolderId(program_id));
+        LayeredFs::contentsFolderId(program_id), target_root)
+        ? target_root : nullptr;
     application_hook_.recordOverlay(OverlayStage_Scan, 0, 0);
     const LayeredFs::SdTreeScanResult scan =
         installation_->scanLooseFiles(program_id, root, resources.catalog);
