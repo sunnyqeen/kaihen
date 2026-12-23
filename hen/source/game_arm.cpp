@@ -334,24 +334,11 @@ const ounce::RetainedMemoryConfig& GameArm::memoryChannel() const {
     return memory_config_;
 }
 
-void GameArm::setLaunchTargets(const LaunchTargets& targets) {
-    launchTargetsManager().setTargets(targets);
-}
-
 const char* GameArm::armedRoot(u64 folder_id) const {
     for (size_t index = 0; index < armed_count_; index++) {
         if (armed_[index].folder_id == folder_id) return armed_[index].root;
     }
     return nullptr;
-}
-
-void GameArm::launchOverlayPrepared(u64 process_id) {
-    if (state_ == State::TargetArmed && process_id)
-        target_overlay_ready_process_ = process_id;
-}
-
-bool GameArm::targetArmed() const {
-    return state_ == State::TargetArmed;
 }
 
 /// Names the Switch 1 game whose code mounts serve nx-hbloader as rtld, or
@@ -587,8 +574,6 @@ Result GameArm::openPackage() {
     if (published_launch_target_count_)
         R_TRY(publishLaunchTargets(nullptr, 0));
     armed_count_ = 0;
-    target_process_id_ = 0;
-    target_overlay_ready_process_ = 0;
     state_ = State::WaitForInput;
     status_.phase = HenGamePhase_WaitingForGame;
     return 0;
@@ -624,8 +609,6 @@ Result GameArm::waitForInput() {
                 std::memcpy(armed_, next, count * sizeof(next[0]));
                 armed_count_ = count;
             }
-            target_process_id_ = 0;
-            target_overlay_ready_process_ = 0;
             state_ = State::TargetArmed;
             status_.phase = HenGamePhase_WaitingForGame;
             return 0;
@@ -658,60 +641,41 @@ Result GameArm::waitForInput() {
 }
 
 Result GameArm::waitForTarget() {
-    if (!target_process_id_) {
-        u64 process_id = 0;
-        Result result = pmdmntGetApplicationProcessId(&process_id);
-        if (result == ProcessNotFound) {
-            const u64 held = overrideButtonHeld();
-            const LaunchTargetMatches matches =
-                launchTargetsManager().match(held);
-            const auto* next = matches.entries;
-            const size_t count = matches.count;
-            if (!count) {
-                if (published_launch_target_count_)
-                    R_TRY(publishLaunchTargets(nullptr, 0));
-                armed_count_ = 0;
-                state_ = State::OpenPackage;
-                return 0;
-            }
-            const bool changed = count != armed_count_ ||
-                std::memcmp(next, armed_, count * sizeof(next[0]));
-            if (changed) {
-                R_TRY(publishLaunchTargets(next, count));
-                std::memcpy(armed_, next, count * sizeof(next[0]));
-                armed_count_ = count;
-            }
-        } else {
-            if (R_FAILED(result)) return result;
-            if (!process_id) return UnexpectedState;
-            target_process_id_ = process_id;
-            status_.process_id = process_id;
-            result = pmdmntGetProgramId(&active_title_, process_id);
-            if (result == ProcessNotFound) {
-                target_process_id_ = 0;
-                return 0;
-            }
-            if (R_FAILED(result)) return result;
-            if (!isApplicationProgram(active_title_)) return UnexpectedState;
+    u64 process_id = 0;
+    Result result = pmdmntGetApplicationProcessId(&process_id);
+    if (result == ProcessNotFound) {
+        const u64 held = overrideButtonHeld();
+        const LaunchTargetMatches matches =
+            launchTargetsManager().match(held);
+        const auto* next = matches.entries;
+        const size_t count = matches.count;
+        if (!count) {
             if (published_launch_target_count_)
                 R_TRY(publishLaunchTargets(nullptr, 0));
-            status_.phase = HenGamePhase_WaitingForExit;
-            target_process_id_ = 0;
-            target_overlay_ready_process_ = 0;
-            state_ = State::WaitExit;
+            armed_count_ = 0;
+            state_ = State::OpenPackage;
             return 0;
         }
+        const bool changed = count != armed_count_ ||
+            std::memcmp(next, armed_, count * sizeof(next[0]));
+        if (changed) {
+            R_TRY(publishLaunchTargets(next, count));
+            std::memcpy(armed_, next, count * sizeof(next[0]));
+            armed_count_ = count;
+        }
+        return 0;
     }
-
-    if (target_process_id_ &&
-        target_overlay_ready_process_ == target_process_id_) {
-        armed_count_ = 0;
-        target_process_id_ = 0;
-        target_overlay_ready_process_ = 0;
-        active_title_ = 0;
-        status_.phase = HenGamePhase_WaitingForExit;
-        state_ = State::WaitExit;
-    }
+    if (R_FAILED(result)) return result;
+    if (!process_id) return UnexpectedState;
+    status_.process_id = process_id;
+    result = pmdmntGetProgramId(&active_title_, process_id);
+    if (result == ProcessNotFound) return 0;
+    if (R_FAILED(result)) return result;
+    if (!isApplicationProgram(active_title_)) return UnexpectedState;
+    if (published_launch_target_count_)
+        R_TRY(publishLaunchTargets(nullptr, 0));
+    status_.phase = HenGamePhase_WaitingForExit;
+    state_ = State::WaitExit;
     return 0;
 }
 

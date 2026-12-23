@@ -174,16 +174,16 @@ extern "C" void layeredfsObserveCodeFsMount(
             &layeredfsCodeFsBindings->launch_targets, requested_program_id);
         if (target_root) {
             size_t length = 0;
-            while (length < sizeof(slot->workspace.patch_scan_path) &&
+            while (length < sizeof(slot->workspace.target_root) &&
                    target_root[length]) {
-                slot->workspace.patch_scan_path[length] = target_root[length];
+                slot->workspace.target_root[length] = target_root[length];
                 length++;
             }
-            if (length == sizeof(slot->workspace.patch_scan_path)) {
+            if (length == sizeof(slot->workspace.target_root)) {
                 target_root = nullptr;
             } else {
-                slot->workspace.patch_scan_path[length] = '\0';
-                target_root = slot->workspace.patch_scan_path;
+                slot->workspace.target_root[length] = '\0';
+                target_root = slot->workspace.target_root;
             }
         }
     }

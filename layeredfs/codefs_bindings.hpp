@@ -26,8 +26,6 @@ constexpr size_t CodeFsFileCapacity = 16;
 /// The most games whose own setting overrides [modules] attach.
 constexpr size_t CodeFsModuleOverrideCapacity = 64;
 constexpr size_t CodeFsLaunchTargetCapacity = 16;
-constexpr size_t CodeFsLaunchTargetRootCapacity =
-    CodeFsModPathCapacity - sizeof("/exefs.nsp") + 1;
 
 struct CodeFsLaunchTarget {
     uint64_t folder_id;

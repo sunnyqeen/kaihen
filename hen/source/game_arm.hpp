@@ -53,10 +53,7 @@ class GameArm {
         override_button_ = button;
         has_override_button_ = explicit_key;
     }
-    void setLaunchTargets(const LaunchTargets& targets);
     const char* armedRoot(u64 folder_id) const;
-    void launchOverlayPrepared(u64 process_id);
-    bool targetArmed() const;
     /// The FS-owned table is published only after the built-in resident and
     /// its CodeFS hooks are installed. Zero means LayeredFS is not active.
     Result setLayeredFsBindingTable(u64 address);
@@ -157,8 +154,6 @@ class GameArm {
     LayeredFs::CodeFsLaunchTarget armed_[LayeredFs::CodeFsLaunchTargetCapacity] = {};
     size_t armed_count_ = 0;
     size_t published_launch_target_count_ = 0;
-    u64 target_overlay_ready_process_ = 0;
-    u64 target_process_id_ = 0;
     ounce::DomainMountConfig current_mount_ = {};
     std::optional<GameMemory> memory_;
     std::optional<GamePackage> package_;
