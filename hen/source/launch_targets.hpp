@@ -11,7 +11,7 @@
 #include "../../layeredfs/codefs_bindings.hpp"
 
 constexpr char LaunchTargetsPath[] = "/kaihen/config/targets.ini";
-constexpr char LaunchTargetsLogPath[] = "/kaihen/config/targets.log";
+constexpr char LaunchTargetsLogPath[] = "/kaihen/targets.log";
 constexpr size_t MaxLaunchTargets = 4;
 constexpr size_t MaxLaunchTargetFolders =
     LayeredFs::CodeFsLaunchTargetFolderCapacity;

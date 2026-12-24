@@ -88,7 +88,7 @@ folder, and the limit applies to the path after that replacement. Without
   cannot serve several titles.
 
 HEN writes the loaded and dropped targets to
-`sdmc:/kaihen/config/targets.log`. Changes are read after the running
+`sdmc:/kaihen/targets.log`. Changes are read after the running
 application exits, without restarting HEN.
 
 ## Control interface
